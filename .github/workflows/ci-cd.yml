@@ -69,17 +69,32 @@ jobs:
         with:
           context: .
           push: false
+          load: true          # ← loads image into local Docker daemon so docker run can access it
           tags: ${{ env.IMAGE_NAME }}:test
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Verify image exists locally
+        run: docker images ${{ env.IMAGE_NAME }}:test
+
       - name: Test container starts and is healthy
         run: |
           docker run -d -p 8501:8501 --name test_container ${{ env.IMAGE_NAME }}:test
-          echo "Waiting for Streamlit to start..."
-          sleep 15
-          curl --retry 5 --retry-delay 3 --retry-connrefused http://localhost:8501/_stcore/health
-          echo "✅ Container health check passed"
+          echo "Waiting for Streamlit to start (up to 60s)..."
+          for i in $(seq 1 12); do
+            sleep 5
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8501/_stcore/health || true)
+            echo "Attempt $i/12 — HTTP status: $STATUS"
+            if [ "$STATUS" = "200" ]; then
+              echo "✅ Container is healthy!"
+              break
+            fi
+            if [ "$i" = "12" ]; then
+              echo "❌ Health check timed out. Container logs:"
+              docker logs test_container
+              exit 1
+            fi
+          done
           docker stop test_container
 
   # ─────────────────────────────────────────────
